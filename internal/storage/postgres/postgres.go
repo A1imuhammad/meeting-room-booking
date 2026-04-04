@@ -12,7 +12,7 @@ import (
 )
 
 type Storage struct {
-	pool *pgxpool.Pool
+	Pool *pgxpool.Pool
 }
 
 func New(ctx context.Context, cfg config.Postgres) (*Storage, error) {
@@ -51,7 +51,7 @@ func New(ctx context.Context, cfg config.Postgres) (*Storage, error) {
 		return nil, fmt.Errorf("%s  migration up failed: %w", op, err)
 	}
 
-	return &Storage{pool: conn}, nil
+	return &Storage{Pool: conn}, nil
 }
 
 

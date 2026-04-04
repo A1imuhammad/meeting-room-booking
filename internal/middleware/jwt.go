@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -21,6 +22,11 @@ const (
 	EmailCtxKey  ctxKey = "email"
 )
 
+const (
+	AdminID = "00000000-0000-0000-0000-000000000001"
+	UserID  = "00000000-0000-0000-0000-000000000002"
+)
+
 type tokenResponse struct {
 	Token string `json:"token"`
 }
@@ -36,13 +42,14 @@ type errorResponse struct {
 func JWTAuth(secret string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			tokenString := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+			tokenString := extractToken(r.Header.Get("Authorization"))
 			if tokenString == "" {
 				writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
 				return
 			}
 
-			token, err := jwt.Parse(tokenString, func(token *jwt.Token) (any, error) {
+			claims := jwt.MapClaims{}
+			token, err := jwt.ParseWithClaims(tokenString, claims, func(token *jwt.Token) (any, error) {
 				if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 					return nil, jwt.ErrSignatureInvalid
 				}
@@ -53,19 +60,39 @@ func JWTAuth(secret string) func(http.Handler) http.Handler {
 				return
 			}
 
-			claims, ok := token.Claims.(jwt.MapClaims)
-			if !ok {
+			role := strings.ToLower(strings.TrimSpace(fmt.Sprint(claims["role"])))
+			if role == "" || role == "<nil>" {
 				writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "invalid token claims"})
 				return
 			}
 
-			ctx := context.WithValue(r.Context(), UserIDCtxKey, claims["user_id"])
-			ctx = context.WithValue(ctx, RoleCtxKey, claims["role"])
-			ctx = context.WithValue(ctx, EmailCtxKey, claims["email"])
+			userID := strings.TrimSpace(fmt.Sprint(claims["user_id"]))
+			email := strings.TrimSpace(fmt.Sprint(claims["email"]))
+
+			ctx := context.WithValue(r.Context(), UserIDCtxKey, userID)
+			ctx = context.WithValue(ctx, RoleCtxKey, role)
+			ctx = context.WithValue(ctx, EmailCtxKey, email)
 
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+func extractToken(authHeader string) string {
+	authHeader = strings.TrimSpace(authHeader)
+	if authHeader == "" {
+		return ""
+	}
+
+	parts := strings.Fields(authHeader)
+	if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
+		return parts[1]
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+
+	return ""
 }
 
 func DummyLogin(secret string, ttl time.Duration) http.HandlerFunc {
@@ -80,9 +107,9 @@ func DummyLogin(secret string, ttl time.Duration) http.HandlerFunc {
 		var user models.User
 		switch role {
 		case "admin":
-			user = models.User{ID: 1, Role: "admin", Email: "admin@dummy.local"}
+			user = models.User{ID: AdminID, Role: "admin", Email: "admin@dummy.local"}
 		case "user":
-			user = models.User{ID: 2, Role: "user", Email: "user@dummy.local"}
+			user = models.User{ID: UserID, Role: "user", Email: "user@dummy.local"}
 		default:
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: "role must be admin or user"})
 			return
