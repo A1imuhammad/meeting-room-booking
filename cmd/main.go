@@ -7,9 +7,17 @@ import (
 	"meeting-room-booking/internal/config"
 	"meeting-room-booking/internal/http/handlers"
 	mw "meeting-room-booking/internal/middleware"
-	services "meeting-room-booking/internal/services/rooms"
+
+	roomServ "meeting-room-booking/internal/services/rooms"
+	schedulesServ "meeting-room-booking/internal/services/schedules"
+
+	slotServ "meeting-room-booking/internal/services/slots"
+
 	"meeting-room-booking/internal/storage/postgres"
 	roomrepo "meeting-room-booking/internal/storage/room"
+	schedulerepo "meeting-room-booking/internal/storage/schedule"
+
+	slotRepo "meeting-room-booking/internal/storage/slot"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -37,7 +45,13 @@ func main() {
 	_ = storage
 
 	roomRepo := roomrepo.NewRoomRepo(storage.Pool)
-	roomService := services.NewRoomService(roomRepo, log)
+	roomService := roomServ.NewRoomService(roomRepo, log)
+
+	slotRepo := slotRepo.NewSlotRepo(storage.Pool)
+	slotService := slotServ.NewSlotService(slotRepo, log)
+
+	scheduleRepo := schedulerepo.NewScheduleRepo(storage.Pool)
+	scheduleService := schedulesServ.NewScheduleService(slotService, scheduleRepo, roomRepo, log)
 
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID)
@@ -56,21 +70,11 @@ func main() {
 		})
 
 		r.With(mw.RequireRole("admin")).Post("/rooms/create", handlers.CreateRoom(roomService))
+		r.With(mw.RequireRole("admin")).Post("/rooms/{roomId}/schedule/create", handlers.CreateSchedule(scheduleService))
 
 		r.Get("/rooms/list", handlers.ListRooms(roomService))
 		r.Post("/rooms/list", handlers.ListRooms(roomService))
-
 	})
-
-	// примерно так надо сгруппировать
-	// r.Group(func(r chi.Router) {
-	// 	r.Use(mw.JWTAuth(secret))
-
-	// 	r.Get("/rooms/list", handler.ListRooms)
-
-	// 	r.With(mw.RequireRole("admin")).
-	// 		Post("/rooms/create", handler.CreateRoom)
-	// })
 
 	server := &http.Server{
 		Addr:         cfg.HttpServer.Address,

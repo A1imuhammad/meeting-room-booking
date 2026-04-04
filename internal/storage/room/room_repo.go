@@ -38,36 +38,55 @@ func (r *RoomRepo) CreateRoom(ctx context.Context, room models.Room) (models.Roo
 }
 
 func (r *RoomRepo) ListRooms(ctx context.Context) ([]models.Room, error) {
-    query := `
+	query := `
         SELECT id, name, description, capacity, created_at
         FROM rooms
         ORDER BY created_at DESC
     `
 
-    rows, err := r.pool.Query(ctx, query)
-    if err != nil {
-        return nil, err
-    }
-    defer rows.Close()
+	rows, err := r.pool.Query(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 
-    var rooms []models.Room
+	var rooms []models.Room
 
-    for rows.Next() {
-        var room models.Room
+	for rows.Next() {
+		var room models.Room
 
-        err := rows.Scan(
-            &room.ID,
-            &room.Name,
-            &room.Description,
-            &room.Capacity,
-            &room.CreatedAt,
+		err := rows.Scan(
+			&room.ID,
+			&room.Name,
+			&room.Description,
+			&room.Capacity,
+			&room.CreatedAt,
+		)
+		if err != nil {
+			return nil, err
+		}
+
+		rooms = append(rooms, room)
+	}
+
+	return rooms, nil
+}
+
+func (r *RoomRepo) RoomExists(ctx context.Context, roomID string) (bool, error) {
+	query := `
+        SELECT EXISTS (
+            SELECT 1
+            FROM rooms
+            WHERE id = $1
         )
-        if err != nil {
-            return nil, err
-        }
+    `
 
-        rooms = append(rooms, room)
-    }
+	var exists bool
 
-    return rooms, nil
+	err := r.pool.QueryRow(ctx, query, roomID).Scan(&exists)
+	if err != nil {
+		return false, err
+	}
+
+	return exists, nil
 }
