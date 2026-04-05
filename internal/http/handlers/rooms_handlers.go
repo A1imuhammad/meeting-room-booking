@@ -15,11 +15,25 @@ type RoomService interface {
 	CreateRoom(ctx context.Context, name string, description *string, capacity *int) (models.Room, error)
 }
 
+// CreateRoom godoc
+// @Summary Create room
+// @Tags Rooms
+// @Accept json
+// @Produce json
+// @Param body body dto.RoomRequest true "Room request"
+// @Success 201 {object} dto.CreateRoomResponse
+// @Failure 400 {object} dto.ErrorResponse
+// @Failure 500 {object} dto.ErrorResponse
+// @Router /rooms/create [post]
 func CreateRoom(roomService RoomService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req dto.RoomRequest
 
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
+			return
+		}
+		if err := validateCreateRoomRequest(req); err != nil {
 			writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
 			return
 		}
@@ -41,6 +55,13 @@ func CreateRoom(roomService RoomService) http.HandlerFunc {
 	}
 }
 
+// ListRooms godoc
+// @Summary List rooms
+// @Tags Rooms
+// @Produce json
+// @Success 200 {object} dto.RoomsListResponse
+// @Failure 500 {object} dto.ErrorResponse
+// @Router /rooms/list [get]
 func ListRooms(roomService RoomService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rooms, err := roomService.ListRooms(r.Context())
@@ -50,9 +71,7 @@ func ListRooms(roomService RoomService) http.HandlerFunc {
 		}
 
 		items := make([]dto.RoomResponse, 0, len(rooms))
-		for _, room := range rooms {
-			items = append(items, mapRoomToDTO(room))
-		}
+		items = mapRoomsToDTO(rooms)
 
 		writeJSON(w, http.StatusOK, dto.RoomsListResponse{Rooms: items})
 	}
@@ -66,4 +85,19 @@ func mapRoomToDTO(room models.Room) dto.RoomResponse {
 		Capacity:    room.Capacity,
 		CreatedAt:   room.CreatedAt.Format(time.RFC3339),
 	}
+}
+
+func mapRoomsToDTO(rooms []models.Room) []dto.RoomResponse {
+	items := make([]dto.RoomResponse, 0, len(rooms))
+	for _, room := range rooms {
+		items = append(items, mapRoomToDTO(room))
+	}
+	return items
+}
+
+func validateCreateRoomRequest(req dto.RoomRequest) error {
+	if req.Name == "" {
+		return ErrInvalidHandlerRequest
+	}
+	return nil
 }

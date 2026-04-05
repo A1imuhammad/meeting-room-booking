@@ -85,6 +85,16 @@ func extractToken(authHeader string) string {
 	return ""
 }
 
+// DummyLogin godoc
+// @Summary Get test JWT by role
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param body body dto.DummyLoginRequest true "Dummy login request"
+// @Success 200 {object} dto.TokenResponse
+// @Failure 400 {object} dto.ErrorResponse
+// @Failure 500 {object} dto.ErrorResponse
+// @Router /dummyLogin [post]
 func DummyLogin(secret string, ttl time.Duration, pool *pgxpool.Pool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req dto.DummyLoginRequest

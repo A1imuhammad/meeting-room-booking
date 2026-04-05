@@ -15,6 +15,17 @@ type SlotService interface {
 	GetAvailableSlots(ctx context.Context, roomID string, date time.Time) ([]models.Slot, error)
 }
 
+// ListSlots godoc
+// @Summary List available slots
+// @Tags Slots
+// @Produce json
+// @Param roomId path string true "Room ID"
+// @Param date query string true "Date in YYYY-MM-DD"
+// @Success 200 {object} dto.SlotsListResponse
+// @Failure 400 {object} dto.ErrorResponse
+// @Failure 404 {object} dto.ErrorResponse
+// @Failure 500 {object} dto.ErrorResponse
+// @Router /rooms/{roomId}/slots/list [get]
 func ListSlots(slotService SlotService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		roomID := chi.URLParam(r, "roomId")
@@ -22,12 +33,7 @@ func ListSlots(slotService SlotService) http.HandlerFunc {
 			Date: r.URL.Query().Get("date"),
 		}
 
-		if req.Date == "" {
-			writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
-			return
-		}
-
-		date, err := time.Parse("2006-01-02", req.Date)
+		date, err := validateAndParseSlotsListRequest(req)
 		if err != nil {
 			writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
 			return
@@ -55,4 +61,17 @@ func ListSlots(slotService SlotService) http.HandlerFunc {
 
 		writeJSON(w, http.StatusOK, dto.SlotsListResponse{Slots: items})
 	}
+}
+
+func validateAndParseSlotsListRequest(req dto.SlotsListRequest) (time.Time, error) {
+	if req.Date == "" {
+		return time.Time{}, ErrInvalidHandlerRequest
+	}
+
+	date, err := time.Parse("2006-01-02", req.Date)
+	if err != nil {
+		return time.Time{}, ErrInvalidHandlerRequest
+	}
+
+	return date, nil
 }

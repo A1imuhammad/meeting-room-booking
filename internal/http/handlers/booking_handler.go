@@ -24,6 +24,18 @@ type BookingService interface {
 	List(ctx context.Context, page, pageSize int) ([]models.Booking, int, error)
 }
 
+// CreateBooking godoc
+// @Summary Create booking
+// @Tags Bookings
+// @Accept json
+// @Produce json
+// @Param body body dto.CreateBookingRequest true "Create booking request"
+// @Success 201 {object} dto.BookingSingleResponse
+// @Failure 400 {object} dto.ErrorResponse
+// @Failure 404 {object} dto.ErrorResponse
+// @Failure 409 {object} dto.ErrorResponse
+// @Failure 500 {object} dto.ErrorResponse
+// @Router /bookings/create [post]
 func CreateBooking(s BookingService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID := r.Context().Value(middleware.UserIDCtxKey).(string)
@@ -34,6 +46,10 @@ func CreateBooking(s BookingService) http.HandlerFunc {
 
 		var req dto.CreateBookingRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
+			return
+		}
+		if err := validateCreateBookingRequest(req); err != nil {
 			writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
 			return
 		}
@@ -78,6 +94,16 @@ func CreateBooking(s BookingService) http.HandlerFunc {
 	}
 }
 
+// CancelBooking godoc
+// @Summary Cancel booking
+// @Tags Bookings
+// @Produce json
+// @Param bookingId path string true "Booking ID"
+// @Success 200 {object} dto.BookingSingleResponse
+// @Failure 403 {object} dto.ErrorResponse
+// @Failure 404 {object} dto.ErrorResponse
+// @Failure 500 {object} dto.ErrorResponse
+// @Router /bookings/{bookingId}/cancel [post]
 func CancelBooking(s BookingService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID := r.Context().Value(middleware.UserIDCtxKey).(string)
@@ -104,6 +130,13 @@ func CancelBooking(s BookingService) http.HandlerFunc {
 	}
 }
 
+// MyBookings godoc
+// @Summary List my bookings
+// @Tags Bookings
+// @Produce json
+// @Success 200 {object} dto.BookingListResponse
+// @Failure 500 {object} dto.ErrorResponse
+// @Router /bookings/my [get]
 func MyBookings(s BookingService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID := r.Context().Value(middleware.UserIDCtxKey).(string)
@@ -115,14 +148,21 @@ func MyBookings(s BookingService) http.HandlerFunc {
 		}
 
 		items := make([]dto.BookingResponse, 0, len(res))
-		for _, booking := range res {
-			items = append(items, mapBookingToDTO(booking))
-		}
+		items = mapBookingsToDTO(res)
 
 		writeJSON(w, http.StatusOK, dto.BookingListResponse{Bookings: items})
 	}
 }
 
+// ListBookings godoc
+// @Summary List all bookings
+// @Tags Bookings
+// @Produce json
+// @Param page query int false "Page number"
+// @Param pageSize query int false "Page size"
+// @Success 200 {object} dto.BookingListWithPaginationResponse
+// @Failure 500 {object} dto.ErrorResponse
+// @Router /bookings/list [get]
 func ListBookings(s BookingService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
@@ -146,9 +186,7 @@ func ListBookings(s BookingService) http.HandlerFunc {
 		}
 
 		items := make([]dto.BookingResponse, 0, len(res))
-		for _, booking := range res {
-			items = append(items, mapBookingToDTO(booking))
-		}
+		items = mapBookingsToDTO(res)
 
 		writeJSON(w, http.StatusOK, dto.BookingListWithPaginationResponse{
 			Bookings: items,
@@ -170,4 +208,19 @@ func mapBookingToDTO(booking models.Booking) dto.BookingResponse {
 		ConferenceLink: booking.ConferenceLink,
 		CreatedAt:      booking.CreatedAt.Format(time.RFC3339),
 	}
+}
+
+func mapBookingsToDTO(bookings []models.Booking) []dto.BookingResponse {
+	items := make([]dto.BookingResponse, 0, len(bookings))
+	for _, booking := range bookings {
+		items = append(items, mapBookingToDTO(booking))
+	}
+	return items
+}
+
+func validateCreateBookingRequest(req dto.CreateBookingRequest) error {
+	if req.SlotID == "" {
+		return ErrInvalidHandlerRequest
+	}
+	return nil
 }

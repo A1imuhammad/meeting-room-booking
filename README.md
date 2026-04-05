@@ -1,122 +1,305 @@
-# Meeting Room Booking API
+# 🏢 Meeting Room Booking API
 
-## Что реализовано
+[![Go Version](https://img.shields.io/badge/Go-1.25.5-blue.svg)](https://golang.org/)
 
-- Авторизация:
-  - `POST /dummyLogin` (обязательный по ТЗ)
+> REST API для бронирования переговорных комнат с ролями, расписаниями, автогенерацией слотов и JWT-аутентификацией.
+
+## 📖 Описание
+
+`Meeting Room Booking API` — backend-сервис на Go для:
+- управления переговорками
+- создания расписаний доступности
+- поиска свободных слотов
+- бронирования и отмены бронирований
+
+Архитектура: `handler -> service -> repository`.
+
+## ✨ Возможности
+
+- Аутентификация:
+  - `POST /dummyLogin` (обязательный endpoint по ТЗ)
   - `POST /register`
   - `POST /login`
-- Управление переговорками и расписаниями:
-  - `POST /rooms/create` (admin)
-  - `GET /rooms/list` (admin, user)
-  - `POST /rooms/{roomId}/schedule/create` (admin, только один раз на комнату)
-- Работа со слотами:
-  - `GET /rooms/{roomId}/slots/list?date=YYYY-MM-DD` (admin, user)
-- Бронирования:
-  - `POST /bookings/create` (user)
-  - `GET /bookings/my` (user)
-  - `POST /bookings/{bookingId}/cancel` (user)
-  - `GET /bookings/list` (admin, c пагинацией)
-- Технический эндпоинт:
-  - `GET /_info` -> всегда `200 OK`.
+- Переговорки:
+  - `POST /rooms/create` (только `admin`)
+  - `GET /rooms/list` (`admin`, `user`)
+- Расписания:
+  - `POST /rooms/{roomId}/schedule/create` (только `admin`, только один раз)
+- Слоты:
+  - `GET /rooms/{roomId}/slots/list?date=YYYY-MM-DD`
+- Брони:
+  - `POST /bookings/create` (только `user`)
+  - `GET /bookings/my` (только `user`)
+  - `POST /bookings/{bookingId}/cancel` (только `user`)
+  - `GET /bookings/list` (только `admin`)
+- Системный endpoint:
+  - `GET /_info` -> всегда `200 OK`
 
-## Соответствие `api.yaml`
+## 🧠 Подход к созданию слотов
 
-- Контракты request/response приведены к `api.yaml`.
-- Формат ошибок унифицирован:
+Выбран подход **on-demand генерации слотов** (ленивая генерация при запросе).
+
+Как работает:
+1. Клиент вызывает `GET /rooms/{roomId}/slots/list?date=...`.
+2. Сервис проверяет, есть ли слоты на эту дату.
+3. Если слотов нет, берётся расписание комнаты (`daysOfWeek`, `startTime`, `endTime`).
+4. Генерируются 30-минутные интервалы.
+5. Слоты сохраняются в БД через `ON CONFLICT DO NOTHING` (идемпотентно).
+6. В ответе возвращаются только свободные слоты (исключая `bookings.status='active'`).
+
+Почему так:
+- не нужен отдельный фоновый планировщик
+- генерация выполняется только для реально запрошенных дат
+- проще сопровождать в рамках тестового задания
+
+## 📹 Опциональная ссылка на конференцию при бронировании
+
+В `POST /bookings/create` поддержан флаг:
 
 ```json
 {
-  "error": {
-    "code": "INVALID_REQUEST",
-    "message": "invalid request"
-  }
+  "slotId": "uuid",
+  "createConferenceLink": true
 }
 ```
 
-- Основные коды ошибок:
-  - `INVALID_REQUEST`
-  - `UNAUTHORIZED`
-  - `FORBIDDEN`
-  - `ROOM_NOT_FOUND`
-  - `SLOT_NOT_FOUND`
-  - `SLOT_ALREADY_BOOKED`
-  - `BOOKING_NOT_FOUND`
-  - `SCHEDULE_EXISTS`
-  - `INTERNAL_ERROR`
+Если `createConferenceLink=true`, сервис:
+1. вызывает внешний `Conference Service` (в проекте реализован mock),
+2. получает ссылку,
+3. сохраняет её в `booking.conferenceLink`.
 
-## Подход к формированию слотов
+### Смоделированные сбои и решения
 
-По ТЗ расписание переговорки создаётся один раз и дальше не изменяется.  
-Выбран подход **on-demand генерации слотов**:
+Смоделированы сценарии:
+- недоступность сервиса (`unavailable`/`timeout`)
+- некорректный ответ (`bad_response`)
+- внутренняя ошибка после успешного получения ссылки (`fail-after-link`)
 
-1. При запросе `GET /rooms/{roomId}/slots/list?date=...` сервис проверяет, есть ли слоты на дату.
-2. Если слотов нет, берётся сохранённое расписание комнаты (дни недели + start/end).
-3. Система генерирует слоты фиксированной длительности 30 минут.
-4. Слоты сохраняются в БД с `ON CONFLICT DO NOTHING`, что делает генерацию идемпотентной.
-5. В ответ возвращаются только свободные слоты (исключая `bookings.status='active'`).
+Принятое поведение:
+- если ссылка не получена, бронь **не создаётся**
+- если ошибка возникла после получения ссылки, но до записи в БД, бронь **не создаётся**
+- компенсация удаления внешней ссылки в mock-режиме **не выполняется**
 
-Почему выбран этот подход:
+Заголовки для тестирования:
+- `X-Conference-Mock-Mode: unavailable | timeout | bad_response`
+- `X-Conference-Fail-After-Link: true`
 
-- Простая эксплуатация: не нужен фоновый джоб и отдельный планировщик.
-- Генерация только при реальном спросе.
-- Хорошо подходит для тестового объёма нагрузки.
+## 🚀 Установка и запуск
 
-## Ограничения и масштаб (по ТЗ)
+### Предварительные требования
 
-Целевые ограничения:
+- Go `1.25.5+`
+- Docker / Docker Compose
 
-- до 50 переговорок
-- до 1k слотов в день
-- до 10k пользователей
-- до 100k броней
-- RPS 100
-- SLI успешности 99.9%
+### Конфигурация
 
-Что сделано в коде для этого:
+Шаблон конфига:
 
-- Индексы:
-  - `idx_slots_room_time(room_id, start_time)`
-  - `idx_bookings_user(user_id)`
-  - partial unique index на активную бронь слота:
-    `unique_active_booking_per_slot WHERE status='active'`
-- Защита от двойного бронирования:
-  - проверка доступности в сервисе
-  - дополнительная гарантия на уровне БД (уникальный partial index)
-- Запросы списка слотов используют **диапазон по времени** (`start_time >= dayStart AND < dayEnd`), чтобы работал индекс, вместо `DATE(start_time)`.
-- Для списка броней добавлена пагинация (`page`, `pageSize`, max `100`).
+- `config/config.example.yaml`
 
-## Неизменяемость расписания
+Для локального запуска можно использовать:
+- `config/config.yaml` (локальный режим)
+- `config/config.docker.yaml` (для контейнера `app`, задаётся через `CONFIG_PATH`)
 
-- В схеме БД `schedules.room_id` имеет `UNIQUE`, поэтому второе расписание для комнаты создать нельзя.
-- Эндпоинта изменения расписания нет.
-- При попытке повторного создания возвращается `409` с кодом `SCHEDULE_EXISTS`.
+Пример `config/config.yaml`:
 
-## Тесты
+```yaml
+env: "local"
 
-### Unit-тесты (бизнес-логика)
+http_server:
+  address: "localhost:8080"
+  timeout: 4s
+  idle_timeout: 60s
 
-- `internal/services/auth/*_test.go`
-- `internal/services/rooms/*_test.go`
-- `internal/services/schedules/*_test.go`
-- `internal/services/slots/*_test.go`
-- `internal/services/booking/*_test.go`
+postgres:
+  postgres_user: root
+  postgres_password: 1234
+  postgres_port: 5432
+  postgres_db: room_meetings_db
+  postgres_host: localhost
 
-### Интеграционные / E2E-тесты бизнес-сценариев
+jwt:
+  secret: "74fcdbf30a1f3b32512ee257fc907677af3aa73b719adb66814106ac83641c81"
+  ttl: 24h
+```
 
-- `internal/e2e/booking_flows_test.go`
-  - сценарий: создание переговорки -> создание расписания -> создание брони пользователем
-  - сценарий: отмена брони пользователем и повторная доступность слота
+Пример `config/config.docker.yaml`:
+
+```yaml
+env: "local"
+
+http_server:
+  address: "0.0.0.0:8080"
+  timeout: 4s
+  idle_timeout: 60s
+
+postgres:
+  postgres_user: root
+  postgres_password: 1234
+  postgres_port: 5432
+  postgres_db: room_meetings_db
+  postgres_host: db
+
+jwt:
+  secret: "74fcdbf30a1f3b32512ee257fc907677af3aa73b719adb66814106ac83641c81"
+  ttl: 24h
+```
 
 ### Запуск
 
 ```bash
-GOCACHE=/tmp/go-build-cache go test ./...
+make up
 ```
 
-Проверка покрытия:
+### Наполнение БД тестовыми данными
+
+```bash
+make seed
+```
+
+### Остановка
+
+```bash
+make down
+```
+
+## 🔐 Авторизация
+
+Для защищённых endpoint’ов:
+
+```http
+Authorization: Bearer <token>
+```
+
+## 📄 Swagger
+
+В коде настроены аннотации `swaggo`.
+
+Генерация Swagger:
+
+```bash
+make swagger
+```
+
+## 🧪 Тестирование
+
+```bash
+make test
+```
+
+Покрытие:
 
 ```bash
 GOCACHE=/tmp/go-build-cache go test ./... -coverprofile=coverage.out
-go tool cover -func=coverage.out
+GOCACHE=/tmp/go-build-cache go tool cover -func=coverage.out
 ```
+
+## ⚡ Нагрузочное тестирование (k6)
+
+Сценарий: `loadtest/k6.js`
+
+Профиль:
+- `100 RPS`
+- `60s`
+- `constant-arrival-rate`
+- микс:
+  - `80%` -> `GET /rooms/{roomId}/slots/list`
+  - `20%` -> `GET /_info`
+
+Запуск:
+
+```bash
+make up
+make seed
+make loadtest
+```
+
+С сохранением отчёта:
+
+```bash
+make loadtest-report
+```
+
+Отчёт сохраняется в:
+- `loadtest/results/latest.txt`
+
+## 📊 Результаты нагрузочного тестирования
+
+| Метрика | Значение |
+|---|---|
+| Test Date | `2026-04-05` |
+| Duration | `60s` |
+| Target RPS | `100` |
+| Total Requests | `6003` |
+| Success Rate | `100.00%` |
+| Failed Requests | `0 (0.00%)` |
+| Avg Latency | `1.39 ms` |
+| p50 | `1.48 ms` |
+| p95 | `2.10 ms` |
+| Max | `11.47 ms` |
+
+Краткий вывод:
+- выдержан профиль `100 RPS` без ошибок (`http_req_failed=0.00%`)
+- SLA по успешности `99.9%` выполнен (`checks=100%`, `http_req_failed<0.1%`)
+- латентность низкая (p95 `2.10 ms`, существенно ниже порога `500 ms`)
+
+## 🛣️ API маршруты
+
+### Public
+- `GET /_info`
+- `POST /dummyLogin`
+- `POST /register`
+- `POST /login`
+
+### Protected (`Authorization: Bearer <token>`)
+- `POST /rooms/create`
+- `GET /rooms/list`
+- `POST /rooms/{roomId}/schedule/create`
+- `GET /rooms/{roomId}/slots/list`
+- `POST /bookings/create`
+- `GET /bookings/my`
+- `POST /bookings/{bookingId}/cancel`
+- `GET /bookings/list`
+
+## 🏗️ Структура проекта
+
+```text
+.
+├── cmd/
+│   ├── main.go
+│   └── swagger.go
+├── config/
+├── db/
+│   ├── migrations/
+│   └── seeds/
+├── internal/
+│   ├── domain/
+│   ├── http/
+│   │   ├── dto/
+│   │   └── handlers/
+│   ├── middleware/
+│   ├── services/
+│   └── storage/
+├── loadtest/
+│   └── k6.js
+├── api.yaml
+├── Makefile
+└── .golangci.yaml
+```
+
+## 🔧 Технические детали
+
+- Язык: Go `1.25.5`
+- Роутер: `github.com/go-chi/chi/v5`
+- БД: PostgreSQL `17` (`pgx/v5`)
+- Миграции: `golang-migrate`
+- Аутентификация: JWT (`HS256`)
+- Пароли: salted `sha256`
+- Логи: `slog` + `zap` (`samber/slog-zap`)
+- Архитектура: `handler -> service -> repository`
+
+
+## 👨‍💻 Автор
+
+- Telegram: [@zag1rov](https://t.me/zag1rov)
+- GitHub: [A1imuhammad](https://github.com/A1imuhammad)

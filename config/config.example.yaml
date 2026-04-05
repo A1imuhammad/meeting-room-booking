@@ -1,0 +1,17 @@
+env: "local"
+
+http_server:
+  address: "localhost:8080"
+  timeout: 4s
+  idle_timeout: 60s
+
+postgres:
+  postgres_user: root
+  postgres_password: 1234
+  postgres_port: 5432
+  postgres_db: room_meetings_db
+  postgres_host: localhost
+
+jwt:
+  secret: "change_me_to_strong_random_secret"
+  ttl: 24h

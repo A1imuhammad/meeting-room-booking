@@ -1,0 +1,27 @@
+# Go build/test artifacts
+bin/
+*.test
+*.out
+coverage.out
+coverage.business.out
+
+# Caches
+.gocache/
+
+# Environment/local files
+.env
+.env.*
+
+# IDE/system
+.idea/
+.vscode/
+*.swp
+*.swo
+Thumbs.db
+Desktop.ini
+
+# Load test artifacts
+loadtest/results/
+
+# Swagger generated docs (can be regenerated)
+docs/

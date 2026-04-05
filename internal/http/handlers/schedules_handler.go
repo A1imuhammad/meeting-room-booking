@@ -23,6 +23,19 @@ var (
 	ErrInvalidTimeFormat = errors.New("invalid time format")
 )
 
+// CreateSchedule godoc
+// @Summary Create room schedule
+// @Tags Schedules
+// @Accept json
+// @Produce json
+// @Param roomId path string true "Room ID"
+// @Param body body dto.ScheduleRequest true "Schedule request"
+// @Success 201 {object} dto.CreateScheduleResponse
+// @Failure 400 {object} dto.ErrorResponse
+// @Failure 404 {object} dto.ErrorResponse
+// @Failure 409 {object} dto.ErrorResponse
+// @Failure 500 {object} dto.ErrorResponse
+// @Router /rooms/{roomId}/schedule/create [post]
 func CreateSchedule(scheduleService ScheduleService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		roomID := chi.URLParam(r, "roomId")
@@ -30,6 +43,10 @@ func CreateSchedule(scheduleService ScheduleService) http.HandlerFunc {
 		var req dto.ScheduleRequest
 
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
+			return
+		}
+		if err := validateCreateScheduleRequest(req); err != nil {
 			writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
 			return
 		}
@@ -102,4 +119,11 @@ func parseRequestTime(raw string) (time.Time, error) {
 	}
 
 	return time.Time{}, ErrInvalidTimeFormat
+}
+
+func validateCreateScheduleRequest(req dto.ScheduleRequest) error {
+	if len(req.DaysOfWeek) == 0 || req.StartTime == "" || req.EndTime == "" {
+		return ErrInvalidHandlerRequest
+	}
+	return nil
 }

@@ -17,10 +17,26 @@ type AuthService interface {
 	Login(ctx context.Context, email, password string) (string, error)
 }
 
+var ErrInvalidHandlerRequest = errors.New("invalid request")
+
+// Register godoc
+// @Summary Register user
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param body body dto.RegisterRequest true "Register request"
+// @Success 201 {object} dto.RegisterResponse
+// @Failure 400 {object} dto.ErrorResponse
+// @Failure 500 {object} dto.ErrorResponse
+// @Router /register [post]
 func Register(s AuthService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req dto.RegisterRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
+			return
+		}
+		if err := validateRegisterRequest(req); err != nil {
 			writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
 			return
 		}
@@ -50,10 +66,25 @@ func Register(s AuthService) http.HandlerFunc {
 	}
 }
 
+// Login godoc
+// @Summary Login by email and password
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param body body dto.LoginRequest true "Login request"
+// @Success 200 {object} dto.TokenResponse
+// @Failure 400 {object} dto.ErrorResponse
+// @Failure 401 {object} dto.ErrorResponse
+// @Failure 500 {object} dto.ErrorResponse
+// @Router /login [post]
 func Login(s AuthService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req dto.LoginRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
+			return
+		}
+		if err := validateLoginRequest(req); err != nil {
 			writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
 			return
 		}
@@ -73,4 +104,18 @@ func Login(s AuthService) http.HandlerFunc {
 
 		writeJSON(w, http.StatusOK, dto.TokenResponse{Token: token})
 	}
+}
+
+func validateRegisterRequest(req dto.RegisterRequest) error {
+	if req.Email == "" || req.Password == "" || req.Role == "" {
+		return ErrInvalidHandlerRequest
+	}
+	return nil
+}
+
+func validateLoginRequest(req dto.LoginRequest) error {
+	if req.Email == "" || req.Password == "" {
+		return ErrInvalidHandlerRequest
+	}
+	return nil
 }
