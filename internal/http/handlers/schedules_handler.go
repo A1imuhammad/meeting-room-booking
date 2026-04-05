@@ -6,6 +6,7 @@ import (
 	"errors"
 	"meeting-room-booking/internal/domain/models"
 	"meeting-room-booking/internal/http/dto"
+	scheduleservice "meeting-room-booking/internal/services/schedules"
 	"net/http"
 	"strings"
 	"time"
@@ -17,10 +18,10 @@ type ScheduleService interface {
 	CreateSchedule(ctx context.Context, roomID string, daysOfWeek []int, startTime time.Time, endTime time.Time) (models.Schedule, error)
 }
 
-type createScheduleResponse struct {
-	Schedule dto.ScheduleResponse `json:"schedule"`
-}
-
+var (
+	ErrEmptyTime         = errors.New("empty time")
+	ErrInvalidTimeFormat = errors.New("invalid time format")
+)
 
 func CreateSchedule(scheduleService ScheduleService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -29,31 +30,46 @@ func CreateSchedule(scheduleService ScheduleService) http.HandlerFunc {
 		var req dto.ScheduleRequest
 
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, "invalid request body", http.StatusBadRequest)
+			writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
 			return
 		}
 
 		startTime, err := parseRequestTime(req.StartTime)
 		if err != nil {
-			http.Error(w, "invalid startTime format, expected HH:MM or HH:MM:SS", http.StatusBadRequest)
+			writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
 			return
 		}
 
 		endTime, err := parseRequestTime(req.EndTime)
 		if err != nil {
-			http.Error(w, "invalid endTime format, expected HH:MM or HH:MM:SS", http.StatusBadRequest)
+			writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
 			return
 		}
 
 		schedule, err := scheduleService.CreateSchedule(r.Context(), roomID, req.DaysOfWeek, startTime, endTime)
 		if err != nil {
-			http.Error(w, "failed to create schedule", http.StatusInternalServerError)
+			switch {
+			case errors.Is(err, scheduleservice.ErrScheduleRoomDoesNotExist):
+				writeAPIError(w, http.StatusNotFound, "ROOM_NOT_FOUND", "room not found")
+			case errors.Is(err, scheduleservice.ErrScheduleAlreadyExists):
+				writeAPIError(w, http.StatusConflict, "SCHEDULE_EXISTS", "schedule for this room already exists and cannot be changed")
+			case errorsIsAny(err,
+				scheduleservice.ErrScheduleRoomIDRequired,
+				scheduleservice.ErrScheduleDaysOfWeekRequired,
+				scheduleservice.ErrScheduleStartTimeRequired,
+				scheduleservice.ErrScheduleEndTimeRequired,
+				scheduleservice.ErrScheduleStartTimeMustBeBeforeEnd,
+				scheduleservice.ErrScheduleDurationMustBeAtLeast30Min,
+				scheduleservice.ErrScheduleDaysOfWeekRange,
+			):
+				writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
+			default:
+				writeAPIError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")
+			}
 			return
 		}
 
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusCreated)
-		resp := createScheduleResponse{
+		resp := dto.CreateScheduleResponse{
 			Schedule: dto.ScheduleResponse{
 				ID:         schedule.ID,
 				RoomID:     schedule.RoomID,
@@ -62,14 +78,14 @@ func CreateSchedule(scheduleService ScheduleService) http.HandlerFunc {
 				EndTime:    schedule.EndTime.Format("15:04"),
 			},
 		}
-		json.NewEncoder(w).Encode(resp)
+		writeJSON(w, http.StatusCreated, resp)
 	}
 }
 
 func parseRequestTime(raw string) (time.Time, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return time.Time{}, errors.New("empty time")
+		return time.Time{}, ErrEmptyTime
 	}
 
 	layouts := []string{
@@ -85,5 +101,5 @@ func parseRequestTime(raw string) (time.Time, error) {
 		}
 	}
 
-	return time.Time{}, errors.New("invalid time format")
+	return time.Time{}, ErrInvalidTimeFormat
 }

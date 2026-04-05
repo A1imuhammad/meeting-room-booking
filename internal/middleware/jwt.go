@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"meeting-room-booking/internal/http/dto"
 	"net/http"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	jwthelper "meeting-room-booking/internal/jwt"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type ctxKey string
@@ -27,24 +29,12 @@ const (
 	UserID  = "00000000-0000-0000-0000-000000000002"
 )
 
-type tokenResponse struct {
-	Token string `json:"token"`
-}
-
-type dummyLoginRequest struct {
-	Role string `json:"role"`
-}
-
-type errorResponse struct {
-	Error string `json:"error"`
-}
-
 func JWTAuth(secret string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			tokenString := extractToken(r.Header.Get("Authorization"))
 			if tokenString == "" {
-				writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
+				writeJSON(w, http.StatusUnauthorized, dto.NewErrorResponse("UNAUTHORIZED", "missing bearer token"))
 				return
 			}
 
@@ -56,13 +46,13 @@ func JWTAuth(secret string) func(http.Handler) http.Handler {
 				return []byte(secret), nil
 			})
 			if err != nil || !token.Valid {
-				writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "invalid token"})
+				writeJSON(w, http.StatusUnauthorized, dto.NewErrorResponse("UNAUTHORIZED", "invalid token"))
 				return
 			}
 
 			role := strings.ToLower(strings.TrimSpace(fmt.Sprint(claims["role"])))
 			if role == "" || role == "<nil>" {
-				writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "invalid token claims"})
+				writeJSON(w, http.StatusUnauthorized, dto.NewErrorResponse("UNAUTHORIZED", "invalid token claims"))
 				return
 			}
 
@@ -95,11 +85,11 @@ func extractToken(authHeader string) string {
 	return ""
 }
 
-func DummyLogin(secret string, ttl time.Duration) http.HandlerFunc {
+func DummyLogin(secret string, ttl time.Duration, pool *pgxpool.Pool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var req dummyLoginRequest
+		var req dto.DummyLoginRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid request body"})
+			writeJSON(w, http.StatusBadRequest, dto.NewErrorResponse("INVALID_REQUEST", "invalid request"))
 			return
 		}
 
@@ -111,18 +101,40 @@ func DummyLogin(secret string, ttl time.Duration) http.HandlerFunc {
 		case "user":
 			user = models.User{ID: UserID, Role: "user", Email: "user@dummy.local"}
 		default:
-			writeJSON(w, http.StatusBadRequest, errorResponse{Error: "role must be admin or user"})
+			writeJSON(w, http.StatusBadRequest, dto.NewErrorResponse("INVALID_REQUEST", "invalid request"))
+			return
+		}
+
+		if err := ensureUser(r.Context(), pool, user); err != nil {
+			writeJSON(w, http.StatusInternalServerError, dto.NewErrorResponse("INTERNAL_ERROR", "internal server error"))
 			return
 		}
 
 		token, err := jwthelper.NewToken(user, ttl, secret)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal server error"})
+			writeJSON(w, http.StatusInternalServerError, dto.NewErrorResponse("INTERNAL_ERROR", "internal server error"))
 			return
 		}
 
-		writeJSON(w, http.StatusOK, tokenResponse{Token: token})
+		writeJSON(w, http.StatusOK, dto.TokenResponse{Token: token})
 	}
+}
+
+func ensureUser(ctx context.Context, pool *pgxpool.Pool, user models.User) error {
+	if pool == nil {
+		return fmt.Errorf("nil db pool")
+	}
+
+	const query = `
+		INSERT INTO users (id, email, role)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (id) DO UPDATE
+		SET email = EXCLUDED.email,
+		    role = EXCLUDED.role
+	`
+
+	_, err := pool.Exec(ctx, query, user.ID, user.Email, user.Role)
+	return err
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

@@ -20,6 +20,12 @@ type RoomService struct {
 	RoomRepo RoomRepo
 }
 
+var (
+	ErrNameRequired           = errors.New("name is required")
+	ErrCapacityMustBePositive = errors.New("capacity must be greater than 0")
+	ErrRoomIDEmpty            = errors.New("room ID is empty")
+)
+
 func NewRoomService(roomRepo RoomRepo, log *slog.Logger) *RoomService {
 	return &RoomService{
 		RoomRepo: roomRepo,
@@ -59,14 +65,14 @@ func (r *RoomService) CreateRoom(
 
 	if name == "" {
 		log.Error("failed to create room", slog.String("err", "name is required"))
-		return models.Room{}, fmt.Errorf("%s: %w", op, errors.New("name is required"))
+		return models.Room{}, fmt.Errorf("%s: %w", op, ErrNameRequired)
 	}
 
 	if capacity == nil || *capacity <= 0 {
 		log.Error("failed to create room",
 			slog.String("err", "capacity must be greater than 0"),
 		)
-		return models.Room{}, fmt.Errorf("%s: %w", op, errors.New("capacity must be greater than 0"))
+		return models.Room{}, fmt.Errorf("%s: %w", op, ErrCapacityMustBePositive)
 	}
 
 	room := models.Room{
@@ -81,9 +87,12 @@ func (r *RoomService) CreateRoom(
 		log.Error("failed to create room", slog.String("err", err.Error()))
 		return models.Room{}, fmt.Errorf("%s: %w", op, err)
 	}
-	if res.ID != "" {
-		log.Info("room created", slog.String("id", res.ID))
+	if res.ID == "" {
+		log.Error("failed to create room", slog.String("err", "room ID is empty"))
+		return models.Room{}, fmt.Errorf("%s: %w", op, ErrRoomIDEmpty)
 	}
+
+	log.Info("room created", slog.String("id", res.ID))
 
 	return res, nil
 }

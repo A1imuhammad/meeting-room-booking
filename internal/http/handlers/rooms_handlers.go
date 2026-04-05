@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"meeting-room-booking/internal/domain/models"
 	"meeting-room-booking/internal/http/dto"
+	roomservice "meeting-room-booking/internal/services/rooms"
 	"net/http"
+	"time"
 )
 
 type RoomService interface {
@@ -15,24 +17,27 @@ type RoomService interface {
 
 func CreateRoom(roomService RoomService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-
 		var req dto.RoomRequest
 
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
+			writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
 			return
 		}
-
 
 		room, err := roomService.CreateRoom(r.Context(), req.Name, req.Description, req.Capacity)
 		if err != nil {
-			w.WriteHeader(http.StatusInternalServerError)
+			switch {
+			case errorsIsAny(err, roomservice.ErrNameRequired, roomservice.ErrCapacityMustBePositive):
+				writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request")
+			default:
+				writeAPIError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")
+			}
 			return
 		}
 
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusCreated)
-		json.NewEncoder(w).Encode(room)
+		writeJSON(w, http.StatusCreated, dto.CreateRoomResponse{
+			Room: mapRoomToDTO(room),
+		})
 	}
 }
 
@@ -40,12 +45,25 @@ func ListRooms(roomService RoomService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rooms, err := roomService.ListRooms(r.Context())
 		if err != nil {
-			w.WriteHeader(http.StatusInternalServerError)
+			writeAPIError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")
 			return
 		}
 
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(rooms)
+		items := make([]dto.RoomResponse, 0, len(rooms))
+		for _, room := range rooms {
+			items = append(items, mapRoomToDTO(room))
+		}
+
+		writeJSON(w, http.StatusOK, dto.RoomsListResponse{Rooms: items})
+	}
+}
+
+func mapRoomToDTO(room models.Room) dto.RoomResponse {
+	return dto.RoomResponse{
+		ID:          room.ID,
+		Name:        room.Name,
+		Description: room.Description,
+		Capacity:    room.Capacity,
+		CreatedAt:   room.CreatedAt.Format(time.RFC3339),
 	}
 }

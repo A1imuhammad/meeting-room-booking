@@ -2,6 +2,7 @@ package roomrepo
 
 import (
 	"context"
+	"fmt"
 	"meeting-room-booking/internal/domain/models"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -73,6 +74,8 @@ func (r *RoomRepo) ListRooms(ctx context.Context) ([]models.Room, error) {
 }
 
 func (r *RoomRepo) RoomExists(ctx context.Context, roomID string) (bool, error) {
+	const op = "repository.RoomRepo.RoomExists"
+
 	query := `
         SELECT EXISTS (
             SELECT 1
@@ -85,7 +88,7 @@ func (r *RoomRepo) RoomExists(ctx context.Context, roomID string) (bool, error) 
 
 	err := r.pool.QueryRow(ctx, query, roomID).Scan(&exists)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("%s: %w", op, err)
 	}
 
 	return exists, nil

@@ -1,0 +1,5 @@
+./booking.go
+./room.go
+./schedule.go
+./slot.go
+./user.go
